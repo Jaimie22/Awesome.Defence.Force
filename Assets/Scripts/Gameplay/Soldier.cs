@@ -12,7 +12,7 @@ public class Soldier : Unit
     [Header("Attack")]
     public int attackActionPointCost = 1;
 
-    // NEW: like XCOM, firing uses up the rest of this soldier's turn. Untick to allow several shots.
+    // like XCOM, firing uses up the rest of this soldier's turn. Untick to allow several shots.
     [Tooltip("If ticked, shooting uses up all of this soldier's remaining AP (like XCOM).")]
     public bool shootingEndsTurn = true;
 
@@ -107,14 +107,17 @@ public class Soldier : Unit
         if (path.Count == 0)
             return;
 
-        StartCoroutine(MoveAlongPath(path));
+        // NEW: the real AP cost of this move (vaulting costs extra, so it's not always one per tile)
+        int moveCost = reachableTiles[destination];
+
+        StartCoroutine(MoveAlongPath(path, moveCost));
     }
 
-    IEnumerator MoveAlongPath(List<Vector2Int> path)
+    IEnumerator MoveAlongPath(List<Vector2Int> path, int moveCost)
     {
         isMoving = true;
 
-        SpendActionPoints(path.Count);// 1 AP per tile
+        SpendActionPoints(moveCost);// NEW: pays the true cost, including any vaults
 
         Gridman.Instance.ClearHighlights();
         foreach (Vector2Int step in path)
@@ -150,8 +153,7 @@ public class Soldier : Unit
     }
 
     //  Attacking 
-    // in range AND enough AP left, the highlights and the targeting line both use this
-    // NEW: also checks line of sight, so you can't shoot through walls
+    // in range AND enough AP left AND we can see it
     public bool CanAttack(Alien target) =>
         CanShoot(target) && CanSpendActionPoints(attackActionPointCost);
 
@@ -164,7 +166,7 @@ public class Soldier : Unit
             return;
         }
 
-        // NEW: can't shoot through walls
+        // can't shoot through walls
         if (!HasLineOfSight(target))
         {
             LastCombatMessage = "No line of sight - something's in the way!";
@@ -179,10 +181,10 @@ public class Soldier : Unit
             return;
         }
 
-        // NEW: roll to hit, instead of always hitting
+        // roll to hit, instead of always hitting
         Shoot(target);
 
-        // NEW: firing ends this soldier's turn (if ticked)
+        // firing ends this soldier's turn (if ticked)
         if (shootingEndsTurn)
             SpendActionPoints(CurrentActionPoints);
 

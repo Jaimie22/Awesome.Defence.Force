@@ -108,7 +108,7 @@ CapsuleCollider:
   m_Enabled: 1
   serializedVersion: 2
   m_Radius: 0.5
-  m_Height: 2
+  m_Height: 1
   m_Direction: 1
   m_Center: {x: 0, y: 0, z: 0}
 --- !u!114 &9176637549628120634
@@ -130,4 +130,16 @@ MonoBehaviour:
   attackDamage: 3
   moveSpeed: 6
   maxActionPoints: 5
+  aim: 75
+  halfCoverDefence: 20
+  fullCoverDefence: 40
+  closeRange: 2
+  closeRangeBonus: 15
+  optimalRange: 4
+  rangePenaltyPerTile: 5
+  minHitChance: 5
+  eyeHeight: 1.6
+  vaultClearance: 0.1
+  vaultTimeMultiplier: 1.3
   attackActionPointCost: 1
+  shootingEndsTurn: 1
