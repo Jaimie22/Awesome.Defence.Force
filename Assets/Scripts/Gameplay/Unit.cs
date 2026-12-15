@@ -5,25 +5,29 @@ using UnityEngine;
 public enum Team { Player, Alien }
 
 /// Base for every unit (soldiers and aliens). Holds health, action points and movement.
+/// NEW: every stat now comes from the Inspector, and units placed in the level by hand
+/// snap themselves onto the nearest free tile when you press Play.
 public abstract class Unit : MonoBehaviour
 {
     [Header("Stats")]
     public Team team;
-    public int maxHealth = 10;
-    public int moveRange = 5;
-    public int attackRange = 6;
-    public int attackDamage = 3;
-    public float moveSpeed = 6f;
+    [Min(1)] public int maxHealth = 5;
+    [Tooltip("How far this unit can shoot, in tiles.")]
+    [Min(1)] public int attackRange = 6;
+    [Tooltip("Damage per hit.")]
+    [Min(0)] public int attackDamage = 2;
+    [Tooltip("Walking speed (metres per second). Only affects how fast it looks, not how far it goes.")]
+    [Min(0.1f)] public float moveSpeed = 6f;
 
     [Header("Action Points")]
-    public int maxActionPoints = 5;
+    [Tooltip("AP per turn. Each tile costs 1 AP, vaulting costs extra, shooting costs 1.")]
+    [Min(1)] public int maxActionPoints = 5;
 
     // everything that decides whether a shot hits
     [Header("Shooting")]
     [Tooltip("Base chance to hit (out of 100), before cover and distance are counted.")]
     [Range(0, 100)] public int aim = 75;
 
-    // NEW: two levels of cover, like XCOM
     [Tooltip("How much harder THIS unit is to hit in half cover (beside a low wall, or among sandbags).")]
     [Range(0, 100)] public int halfCoverDefence = 20;
 
@@ -45,12 +49,12 @@ public abstract class Unit : MonoBehaviour
     [Tooltip("Shots can never be harder than this (so there's always a tiny chance).")]
     [Range(0, 100)] public int minHitChance = 5;
 
-    // NEW: where the unit "looks" from. Keep it higher than the grid's Vault Height,
-    // so units can see and shoot over low walls.
     [Tooltip("How high above the ground the unit sees from. Keep it above the grid's Vault Height so units can shoot over low walls.")]
     [Min(0f)] public float eyeHeight = 1.6f;
 
-    // NEW: vaulting animation
+    [Tooltip("Chance (out of 100) that a missed shot hits the breakable cover the target is hiding behind instead.")]
+    [Range(0, 100)] public int missDamagesCoverChance = 50;
+
     [Header("Vaulting")]
     [Tooltip("How far above the wall the unit's feet clear it when vaulting.")]
     [Min(0f)] public float vaultClearance = 0.1f;
@@ -59,28 +63,46 @@ public abstract class Unit : MonoBehaviour
     [Min(0.1f)] public float vaultTimeMultiplier = 1.3f;
 
     // the last thing that happened in combat. GameUI shows this on screen.
-    public static string LastCombatMessage { get; protected set; } = "";
+    public static string LastCombatMessage { get; set; } = "";
 
     public int Health { get; protected set; }
     public int CurrentActionPoints { get; protected set; }
     public Vector2Int GridPos { get; protected set; }
     public bool IsAlive => Health > 0;
+    public bool HasSpawned { get; private set; }
 
-    // a tidy name for messages ("BadMan" instead of "BadMan(Clone)")
+    // a tidy name for messages ("Danger" instead of "Danger(Clone)")
     public string DisplayName => name.Replace("(Clone)", "").Trim();
 
-    // NEW: the point the unit sees and shoots from
+    // the point the unit sees and shoots from
     public Vector3 EyePosition => Gridman.Instance.GetStandPosition(GridPos, 0f) + Vector3.up * eyeHeight;
 
     private float halfHeight;
 
+    protected virtual void Awake() { }
+
+    // NEW: units placed in the level by hand put themselves on the grid
+    protected virtual void Start()
+    {
+        if (!HasSpawned && Gridman.Instance != null)
+            Spawn(Gridman.Instance.WorldToGrid(transform.position));
+    }
+
     public void Spawn(Vector2Int startTile)
     {
+        if (HasSpawned) return;
+        HasSpawned = true;
+
+        // if the tile is blocked or someone's already there, use the nearest free one
+        Vector2Int tile = Gridman.Instance.FindNearestFreeTile(startTile);
+        if (!Gridman.Instance.InBounds(tile))
+            Debug.LogWarning(DisplayName + " is outside the grid! Move it inside the Play Area.", this);
+
         Health = maxHealth;
         CurrentActionPoints = maxActionPoints;
-        GridPos = startTile;
+        GridPos = tile;
         halfHeight = GetHalfHeight();
-        transform.position = Gridman.Instance.GetStandPosition(startTile, halfHeight);
+        transform.position = Gridman.Instance.GetStandPosition(tile, halfHeight);
         Gridman.Instance.Register(this);
         GameManager.Instance.RegisterUnit(this);
     }
@@ -88,16 +110,16 @@ public abstract class Unit : MonoBehaviour
     // works out how tall the unit is so it stands on the tile instead of sinking into it
     float GetHalfHeight()
     {
-        Collider unitCollider = GetComponent<Collider>();
-        if (unitCollider != null) return unitCollider.bounds.extents.y;
+        Collider unitCollider = GetComponentInChildren<Collider>();
+        if (unitCollider != null) return transform.position.y - unitCollider.bounds.min.y;
 
-        Renderer unitRenderer = GetComponent<Renderer>();
-        if (unitRenderer != null) return unitRenderer.bounds.extents.y;
+        Renderer unitRenderer = GetComponentInChildren<Renderer>();
+        if (unitRenderer != null) return transform.position.y - unitRenderer.bounds.min.y;
 
         return 0.5f;
     }
 
-    // Action points this will need to be reworked to lower ap to 2 and let all movement in range cost 1 and ablitys cost 1
+    // ---- Action points ----
     public virtual void StartTurn() => RestoreActionPoints();
 
     public bool CanSpendActionPoints(int amount) => amount >= 0 && CurrentActionPoints >= amount;
@@ -105,45 +127,37 @@ public abstract class Unit : MonoBehaviour
     public bool SpendActionPoints(int amount)
     {
         if (!CanSpendActionPoints(amount)) return false;
-
         CurrentActionPoints -= amount;
-        Debug.Log(name + " AP remaining: " + CurrentActionPoints);
         return true;
     }
 
     public void RestoreActionPoints() => CurrentActionPoints = maxActionPoints;
 
-    // Health this will be reworked
+    // ---- Health ----
     public virtual void TakeDamage(int damage)
     {
         Health = Mathf.Max(Health - damage, 0);
-        Debug.Log(name + " took " + damage + " damage! Health: " + Health);
-
         if (Health <= 0) Die();
     }
 
     protected virtual void Die()
     {
-        Debug.Log(name + " has died!");
+        LastCombatMessage += "  " + DisplayName + " is down!";
         Gridman.Instance.Unregister(this);
         GameManager.Instance.UnregisterUnit(this);
         Destroy(gameObject);
     }
 
-    // Attacking  moving 
+    // ---- Shooting ----
     public bool InAttackRange(Unit other) =>
         Gridman.Distance(GridPos, other.GridPos) <= attackRange;
 
-    // the old guaranteed hit, kept in case anything still needs it
-    public virtual void Attack(Unit target) => target.TakeDamage(attackDamage);
-
-    // is there a wall or house between us and the target?
-    // NEW: checks from eye height, so low walls (below eye level) don't block the view
+    // is there a wall or building between us and the target?
+    // checks from eye height, so low walls (below eye level) don't block the view
     public bool HasLineOfSight(Unit target)
     {
         if (target == null) return false;
-        return !Physics.Linecast(EyePosition, target.EyePosition,
-                                 Gridman.Instance.wallMask, QueryTriggerInteraction.Ignore);
+        return Gridman.Instance.HasClearLine(EyePosition, target.EyePosition);
     }
 
     // can we take a shot at this target right now? (alive, in range, and we can see it)
@@ -156,7 +170,7 @@ public abstract class Unit : MonoBehaviour
         int distance = Gridman.Distance(GridPos, target.GridPos);
         int chance = aim;
 
-        // NEW: harder to hit someone in cover, and much harder in full cover
+        // harder to hit someone in cover, and much harder in full cover
         CoverLevel cover = Gridman.Instance.GetCover(target.GridPos);
         if (cover == CoverLevel.Full) chance -= target.fullCoverDefence;
         else if (cover == CoverLevel.Half) chance -= target.halfCoverDefence;
@@ -170,8 +184,7 @@ public abstract class Unit : MonoBehaviour
         return Mathf.Clamp(chance, minHitChance, 100);
     }
 
-    // take a shot. Rolls a number from 0 to 99, and if it's under the hit chance, it hits.
-    // Returns true if it hit.
+    // take a shot. Rolls 0 to 99, and if it's under the hit chance, it hits. Returns true if it hit.
     public virtual bool Shoot(Unit target)
     {
         int chance = HitChance(target);
@@ -180,18 +193,47 @@ public abstract class Unit : MonoBehaviour
         if (hit)
         {
             LastCombatMessage = DisplayName + " shoots " + target.DisplayName + " (" + chance + "%) - HIT for " + attackDamage + "!";
-            Debug.Log(LastCombatMessage);
             target.TakeDamage(attackDamage);
         }
         else
         {
             LastCombatMessage = DisplayName + " shoots " + target.DisplayName + " (" + chance + "%) - MISSED!";
-            Debug.Log(LastCombatMessage);
+            ChipCover(target);
         }
 
+        Debug.Log(LastCombatMessage);
         return hit;
     }
 
+    // a missed shot might smash into the breakable cover the target is hiding behind
+    void ChipCover(Unit target)
+    {
+        if (missDamagesCoverChance <= 0 || Random.Range(0, 100) >= missDamagesCoverChance) return;
+
+        Destructible cover = Destructible.FindCoverFor(target.GridPos, GridPos);
+        if (cover == null) return;
+
+        LastCombatMessage += " The shot hits the " + cover.DisplayName + "!";
+        cover.TakeDamage(1);
+    }
+
+    // shoot a barrel, crate etc. Objects don't dodge, so it always hits.
+    public virtual void ShootObject(Destructible target)
+    {
+        LastCombatMessage = DisplayName + " shoots the " + target.DisplayName + "!";
+        Debug.Log(LastCombatMessage);
+        target.TakeDamage(attackDamage);
+    }
+
+    // can we shoot this object right now? (in range and we can see it)
+    public bool CanShootObject(Destructible target)
+    {
+        if (target == null || !target.IsTargetable) return false;
+        if (Gridman.Distance(GridPos, target.MainTile) > attackRange) return false;
+        return Gridman.Instance.HasClearLine(EyePosition, target.AimPoint, target.transform);
+    }
+
+    // ---- Moving ----
     public IEnumerator MoveAlong(List<Vector2Int> path)
     {
         for (int i = 0; i < path.Count; i++)
@@ -212,6 +254,7 @@ public abstract class Unit : MonoBehaviour
 
             // normal walking, one tile at a time
             Vector3 targetPosition = Gridman.Instance.GetStandPosition(step, halfHeight);
+            FaceTowards(targetPosition);
             while ((transform.position - targetPosition).sqrMagnitude > 0.0001f)
             {
                 transform.position = Vector3.MoveTowards(transform.position, targetPosition, moveSpeed * Time.deltaTime);
@@ -222,33 +265,37 @@ public abstract class Unit : MonoBehaviour
         }
     }
 
-    // NEW: jumps in an arc from where we are, over the wall, onto the landing tile
+    // jumps in an arc from where we are, over the wall, onto the landing tile
     IEnumerator VaultOver(Vector2Int wallTile, Vector2Int landing)
     {
         Vector3 start = transform.position;
         Vector3 end = Gridman.Instance.GetStandPosition(landing, halfHeight);
+        FaceTowards(end);
 
         // the highest point of the jump: high enough for our feet to clear the wall
         float apex = Gridman.Instance.GetWallTop(wallTile) + halfHeight + vaultClearance;
         float middleHeight = (start.y + end.y) * 0.5f;
         float lift = Mathf.Max(apex - middleHeight, 0.2f);
 
-        // how long the jump takes
         float duration = Vector3.Distance(start, end) / moveSpeed * vaultTimeMultiplier;
         float t = 0f;
 
         while (t < 1f)
         {
             t = Mathf.Min(t + Time.deltaTime / Mathf.Max(duration, 0.01f), 1f);
-
-            // slide along in a straight line...
-            Vector3 position = Vector3.Lerp(start, end, t);
-
-            // ...and add a curved bump on top (0 at the start and end, highest in the middle)
-            position.y += lift * 4f * t * (1f - t);
-
+            Vector3 position = Vector3.Lerp(start, end, t);   // slide along in a straight line...
+            position.y += lift * 4f * t * (1f - t);            // ...with a curved hop on top
             transform.position = position;
             yield return null;
         }
+    }
+
+    // turns the unit to face where it's going (only around the vertical axis)
+    protected void FaceTowards(Vector3 worldPoint)
+    {
+        Vector3 flat = worldPoint - transform.position;
+        flat.y = 0f;
+        if (flat.sqrMagnitude > 0.0001f)
+            transform.rotation = Quaternion.LookRotation(flat);
     }
 }

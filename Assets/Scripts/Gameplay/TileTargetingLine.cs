@@ -1,11 +1,17 @@
 using UnityEngine;
 
 /// Line from the selected soldier to whatever is under the mouse.
-/// Tile: cyan if you can walk there, red if you can't.  BadMan: orange if you can shoot it, red if you can't.
+/// Tile: cyan if you can walk there, red if you can't.  Alien: orange if you can shoot it, red if you can't.
+/// Barrels and other shootable objects: orange if you can shoot it, red if you can't.
+/// Fills in HoverInfo (cover, move cost, hit chance) for the GameUI to show.
 [RequireComponent(typeof(LineRenderer))]
 public class TileTargetingLine : MonoBehaviour
 {
+    // what the mouse is over, in words. GameUI shows this.
+    public static string HoverInfo = "";
+
     [Header("References")]
+    [Tooltip("Leave empty to use whichever camera is tagged MainCamera.")]
     public Camera mainCamera;
 
     [Header("Line Settings")]
@@ -21,90 +27,110 @@ public class TileTargetingLine : MonoBehaviour
     void Awake()
     {
         lineRenderer = GetComponent<LineRenderer>();
-
         lineRenderer.positionCount = 2;
         lineRenderer.useWorldSpace = true;
-
         lineRenderer.startWidth = lineWidth;
         lineRenderer.endWidth = lineWidth;
-
         lineRenderer.enabled = false;
-    }
-
-    void Start()
-    {
-        if (mainCamera == null)
-            mainCamera = Camera.main;
+        HoverInfo = "";
     }
 
     void Update()
     {
         Soldier soldier = Soldier.Selected;
+        Camera cam = mainCamera != null ? mainCamera : Camera.main;
 
-        if (mainCamera == null || soldier == null || soldier.IsMoving ||
+        if (cam == null || soldier == null || soldier.IsMoving ||
             GameManager.Instance.State != GameState.PlayerTurn)
         {
-            lineRenderer.enabled = false;
+            Hide();
             return;
         }
 
-        Ray ray = mainCamera.ScreenPointToRay(
-            Input.mousePosition
-        );
-
-        if (Physics.Raycast(ray, out RaycastHit hit))
+        if (!Soldier.ClickRaycast(cam, out Soldier hoveredSoldier, out Alien hoveredAlien, out SquareTile3D hoveredTile, out Destructible hoveredObject))
         {
-            // hovering a BadMan, show if we can shoot it
-            BadMan hoveredBadMan = hit.collider.GetComponentInParent<BadMan>();
-            if (hoveredBadMan != null)
-            {
-                Color attackLineColor =
-                    soldier.CanAttack(hoveredBadMan)
-                    ? attackColor
-                    : unreachableColor;
-
-                DrawLine(soldier, hoveredBadMan.transform.position, attackLineColor);
-                return;
-            }
-
-            // hovering a tile, show if we can walk there
-            SquareTile3D hoveredTile =
-                hit.collider.GetComponent<SquareTile3D>();
-
-            if (hoveredTile != null)
-            {
-                Color moveLineColor =
-                    soldier.CanReach(hoveredTile.gridPos)
-                    ? reachableColor
-                    : unreachableColor;
-
-                DrawLine(soldier, hoveredTile.transform.position, moveLineColor);
-                return;
-            }
+            Hide();
+            return;
         }
 
+        // hovering a barrel (or anything else you can shoot)
+        if (hoveredObject != null)
+        {
+            bool canShoot = soldier.CanAttackObject(hoveredObject);
+            DrawLine(soldier, hoveredObject.AimPoint, canShoot ? attackColor : unreachableColor);
+
+            string objectInfo = hoveredObject.DisplayName + "  HP " + hoveredObject.Health + "/" + hoveredObject.maxHealth;
+            if (hoveredObject.isExplosive) objectInfo += "  EXPLOSIVE!";
+            objectInfo += "\n" + (canShoot ? "Click to shoot (always hits)" :
+                          Gridman.Distance(soldier.GridPos, hoveredObject.MainTile) > soldier.attackRange ? "Out of range" :
+                          !soldier.CanSpendActionPoints(soldier.attackActionPointCost) ? "Not enough AP" : "No line of sight");
+            HoverInfo = objectInfo;
+            return;
+        }
+
+        // hovering an alien: can we shoot it, and what are the odds?
+        if (hoveredAlien != null)
+        {
+            bool canShoot = soldier.CanAttack(hoveredAlien);
+            DrawLine(soldier, hoveredAlien.transform.position, canShoot ? attackColor : unreachableColor);
+
+            string alienInfo = hoveredAlien.DisplayName + "  HP " + hoveredAlien.Health + "/" + hoveredAlien.maxHealth + "\n";
+            if (!soldier.InAttackRange(hoveredAlien)) alienInfo += "Out of range";
+            else if (!soldier.HasLineOfSight(hoveredAlien)) alienInfo += "No line of sight";
+            else if (!soldier.CanSpendActionPoints(soldier.attackActionPointCost)) alienInfo += "Not enough AP";
+            else alienInfo += "Hit chance: " + soldier.HitChance(hoveredAlien) + "%";
+            HoverInfo = alienInfo;
+            return;
+        }
+
+        // hovering a tile: can we walk there, what does it cost, is it cover?
+        if (hoveredTile != null)
+        {
+            int cost = soldier.MoveCost(hoveredTile.gridPos);
+            DrawLine(soldier, hoveredTile.transform.position, cost >= 0 ? reachableColor : unreachableColor);
+
+            string tileInfo = cost >= 0 ? "Move: " + cost + " AP" : "Can't reach";
+            switch (Gridman.Instance.GetCover(hoveredTile.gridPos))
+            {
+                case CoverLevel.Full: tileInfo += "\nFULL COVER"; break;
+                case CoverLevel.Half: tileInfo += "\nHalf cover"; break;
+            }
+            HoverInfo = tileInfo;
+            return;
+        }
+
+        // hovering a soldier: show their stats
+        if (hoveredSoldier != null)
+        {
+            lineRenderer.enabled = false;
+            HoverInfo = hoveredSoldier.DisplayName + "  HP " + hoveredSoldier.Health + "/" + hoveredSoldier.maxHealth +
+                        "  AP " + hoveredSoldier.CurrentActionPoints;
+            return;
+        }
+
+        Hide();
+    }
+
+    void Hide()
+    {
         lineRenderer.enabled = false;
+        HoverInfo = "";
     }
 
     void DrawLine(Soldier soldier, Vector3 targetPosition, Color lineColor)
     {
-        Vector3 startPosition = soldier.transform.position;
+        // both ends sit just above the ground under them
+        Vector3 startPosition = Gridman.Instance.GridToWorld(soldier.GridPos);
+        Vector3 endPosition = Gridman.Instance.GridToWorld(Gridman.Instance.WorldToGrid(targetPosition));
 
-        // Position both points just above the tile surface
-        float surfaceY =
-            Gridman.Instance.transform.position.y +
-            Gridman.Instance.tileHeight / 2f +
-            lineHeight;
-
-        startPosition.y = surfaceY;
-        targetPosition.y = surfaceY;
+        float raise = Gridman.Instance.tileHeight * 0.5f + lineHeight;
+        startPosition.y += raise;
+        endPosition.y += raise;
 
         lineRenderer.SetPosition(0, startPosition);
-        lineRenderer.SetPosition(1, targetPosition);
-
+        lineRenderer.SetPosition(1, endPosition);
         lineRenderer.startColor = lineColor;
         lineRenderer.endColor = lineColor;
-
         lineRenderer.enabled = true;
     }
 }

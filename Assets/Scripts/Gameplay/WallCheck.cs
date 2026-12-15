@@ -4,11 +4,9 @@ using UnityEngine;
 // WallCheck  (a TESTING tool, remove it once the wall is working)
 // ----------------------------------------------------------------------------
 // Put this on a wall or barricade, press Play, and check the Console.
-// It reports exactly what the grid sees: the wall's layer, how tall its
-// colliders are above the ground, and whether that counts as LOW
-// (vaultable) or TALL (blocks movement).
+// It reports what the grid sees: layer, GridObject setting, and how tall
+// each collider is above the ground under it.
 // ============================================================================
-
 public class WallCheck : MonoBehaviour
 {
     void Start()
@@ -20,7 +18,6 @@ public class WallCheck : MonoBehaviour
             return;
         }
 
-        // Find every collider on this object AND its children.
         Collider[] colliders = GetComponentsInChildren<Collider>();
         if (colliders.Length == 0)
         {
@@ -28,30 +25,33 @@ public class WallCheck : MonoBehaviour
             return;
         }
 
-        float groundY = grid.transform.position.y;
-        string report = "WallCheck on '" + name + "'  (grid ground is at " + groundY.ToString("F2") + " m, Vault Height is " + grid.vaultHeight.ToString("F2") + " m)\n";
+        GridObject gridObject = GetComponentInParent<GridObject>();
+        string report = "WallCheck on '" + name + "'  (Vault Height is " + grid.vaultHeight.ToString("F2") + " m)";
+        report += "\nGridObject: " + (gridObject != null ? gridObject.type.ToString() : "none (uses layer + height)");
 
-        // Report on each collider separately.
         foreach (Collider c in colliders)
         {
+            Vector2Int tile = grid.WorldToGrid(c.bounds.center);
+            float groundY = grid.GetGroundHeight(tile);
             bool onWallLayer = (grid.wallMask.value & (1 << c.gameObject.layer)) != 0;
             float height = c.bounds.max.y - groundY;
-            float gapUnder = c.bounds.min.y - groundY;
 
             string verdict;
-            if (!onWallLayer) verdict = "IGNORED (not on a layer in Gridman's Wall Mask)";
+            if (c.isTrigger) verdict = "IGNORED (it's a trigger)";
+            else if (gridObject != null && gridObject.type != GridObjectType.Auto) verdict = "FORCED to " + gridObject.type + " by GridObject";
+            else if (!onWallLayer && gridObject == null) verdict = "IGNORED (not on the Wall layer)";
+            else if (height < grid.ignoreBelow) verdict = "IGNORED (lower than Ignore Below)";
             else if (height <= grid.vaultHeight) verdict = "LOW, can be vaulted";
             else verdict = "TALL, blocks movement";
 
             report += "\n- Collider on '" + c.gameObject.name + "'"
                     + "\n    Layer: " + LayerMask.LayerToName(c.gameObject.layer)
+                    + "\n    Tile: " + tile + "  (inside grid: " + grid.InBounds(tile) + ")"
                     + "\n    Top is " + height.ToString("F2") + " m above the ground"
-                    + "\n    Bottom is " + gapUnder.ToString("F2") + " m above the ground"
                     + "\n    Verdict: " + verdict;
         }
 
         report += "\n\nWorld scale (including any parents): " + transform.lossyScale;
-
         Debug.Log(report, this);
     }
 }

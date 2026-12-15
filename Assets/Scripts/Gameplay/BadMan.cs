@@ -1,46 +1,37 @@
 using UnityEngine;
 
+/// The sniper brain (use it for the Hover Hippie): picks on the weakest soldier
+/// and tries to stay at its Preferred Distance instead of charging in.
+/// NEW: no more hidden stat overrides. Set HP, AP, range etc. in the Inspector.
 public class BadMan : Alien
 {
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
-    void Start()
-    {
+    [Tooltip("How many tiles away it likes to stay from its target. Keep it at or below Attack Range so it can still shoot.")]
+    [Min(1)] public int preferredDistance = 6;
 
-    }
-
-    // Update is called once per frame
-    void Update()
-    {
-
-    }
-
-    public int preferredDistance = 8;
-
-    protected override void Awake()
-    {
-        base.Awake();
-        maxHealth = 5; moveRange = 4;
-        coverBonus = 2f;   // this is how much it wants to be in cover higher is better
-
-        // NEW: BadMan likes to stay 8 tiles away, so it needs to be able to shoot that far,
-        // otherwise it would never get a shot off
-        attackRange = 9;
-    }
-
+    // goes for the soldier with the least health
     protected override Unit ChooseTarget()
     {
         Unit weakest = null;
-        foreach (var playerUnit in GameManager.Instance.PlayerUnits)
-            if (weakest == null || playerUnit.Health < weakest.Health) weakest = playerUnit; // it wants to go for near dead units this will be changed because at times just ganking a guy is unfun
+        foreach (Unit playerUnit in GameManager.Instance.PlayerUnits)
+        {
+            if (playerUnit == null || !playerUnit.IsAlive) continue;
+            if (weakest == null || playerUnit.Health < weakest.Health) weakest = playerUnit;
+        }
         return weakest;
     }
 
+    // the best tile is the one closest to Preferred Distance from the target, ideally in cover
     protected override float GetTilePriority(Vector2Int tile, Unit target)
     {
         float priority = -Mathf.Abs(Gridman.Distance(tile, target.GridPos) - preferredDistance);
-        if (Gridman.Instance.IsCover(tile)) priority += coverBonus;
+        priority += CoverScore(tile);
         return priority;
     }
 
-
+    // sets sensible defaults when you first add the component
+    void Reset()
+    {
+        coverBonus = 2f;
+        attackRange = 7;
+    }
 }
