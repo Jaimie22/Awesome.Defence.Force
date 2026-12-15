@@ -62,6 +62,16 @@ public abstract class Unit : MonoBehaviour
     [Tooltip("How much slower a vault is than normal walking. 1 = same speed.")]
     [Min(0.1f)] public float vaultTimeMultiplier = 1.3f;
 
+    [Header("Death")]
+    [Tooltip("How long the body stays before it's removed (seconds), so a death animation can play.")]
+    [Min(0f)] public float deathDelay = 2f;
+
+    // NEW: things other scripts (like UnitAnimator) can listen for
+    public event System.Action Shot;      // fired a gun
+    public event System.Action Vaulted;   // started a vault
+    public event System.Action Hurt;      // took damage but is still alive
+    public event System.Action Died;      // just died
+
     // the last thing that happened in combat. GameUI shows this on screen.
     public static string LastCombatMessage { get; set; } = "";
 
@@ -70,6 +80,7 @@ public abstract class Unit : MonoBehaviour
     public Vector2Int GridPos { get; protected set; }
     public bool IsAlive => Health > 0;
     public bool HasSpawned { get; private set; }
+    public bool IsWalking { get; private set; }   // true while moving along a path (for animations)
 
     // a tidy name for messages ("Danger" instead of "Danger(Clone)")
     public string DisplayName => name.Replace("(Clone)", "").Trim();
@@ -136,8 +147,11 @@ public abstract class Unit : MonoBehaviour
     // ---- Health ----
     public virtual void TakeDamage(int damage)
     {
+        if (!IsAlive) return;
+
         Health = Mathf.Max(Health - damage, 0);
         if (Health <= 0) Die();
+        else Hurt?.Invoke();
     }
 
     protected virtual void Die()
@@ -145,7 +159,14 @@ public abstract class Unit : MonoBehaviour
         LastCombatMessage += "  " + DisplayName + " is down!";
         Gridman.Instance.Unregister(this);
         GameManager.Instance.UnregisterUnit(this);
-        Destroy(gameObject);
+
+        // switch off the colliders so the body can't be clicked or block anything,
+        // play the death animation, then remove it after a short delay
+        foreach (Collider col in GetComponentsInChildren<Collider>()) col.enabled = false;
+        StopAllCoroutines();
+        IsWalking = false;
+        Died?.Invoke();
+        Destroy(gameObject, deathDelay);
     }
 
     // ---- Shooting ----
@@ -189,6 +210,7 @@ public abstract class Unit : MonoBehaviour
     {
         int chance = HitChance(target);
         bool hit = Random.Range(0, 100) < chance;
+        Shot?.Invoke();
 
         if (hit)
         {
@@ -222,6 +244,7 @@ public abstract class Unit : MonoBehaviour
     {
         LastCombatMessage = DisplayName + " shoots the " + target.DisplayName + "!";
         Debug.Log(LastCombatMessage);
+        Shot?.Invoke();
         target.TakeDamage(attackDamage);
     }
 
@@ -236,6 +259,7 @@ public abstract class Unit : MonoBehaviour
     // ---- Moving ----
     public IEnumerator MoveAlong(List<Vector2Int> path)
     {
+        IsWalking = true;
         for (int i = 0; i < path.Count; i++)
         {
             Vector2Int step = path[i];
@@ -263,6 +287,7 @@ public abstract class Unit : MonoBehaviour
             Gridman.Instance.MoveOccupant(this, GridPos, step);
             GridPos = step;
         }
+        IsWalking = false;
     }
 
     // jumps in an arc from where we are, over the wall, onto the landing tile
@@ -271,6 +296,7 @@ public abstract class Unit : MonoBehaviour
         Vector3 start = transform.position;
         Vector3 end = Gridman.Instance.GetStandPosition(landing, halfHeight);
         FaceTowards(end);
+        Vaulted?.Invoke();
 
         // the highest point of the jump: high enough for our feet to clear the wall
         float apex = Gridman.Instance.GetWallTop(wallTile) + halfHeight + vaultClearance;
