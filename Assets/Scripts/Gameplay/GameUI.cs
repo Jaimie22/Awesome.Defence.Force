@@ -3,7 +3,8 @@ using UnityEngine.UI;
 using TMPro;
 
 /// The on-screen HUD. Every slot is optional: leave one empty and it's simply skipped.
-/// Keys: Space = end turn, Tab = next soldier, G = tile colours on/off.
+/// Keys: Space = end turn, Tab = next soldier, G = tile colours on/off,
+///       2 = dive roll (then click a purple tile), Escape = cancel.
 public class GameUI : MonoBehaviour
 {
     [Header("HUD Text")]
@@ -22,6 +23,9 @@ public class GameUI : MonoBehaviour
     [Header("Buttons")]
     public Button endTurnButton;
 
+    [Tooltip("Starts aiming a dive roll for the selected soldier.")]
+    public Button diveButton;
+
     [Header("End Screens")]
     [Tooltip("A panel that appears when every alien is dead.")]
     public GameObject victoryPanel;
@@ -36,11 +40,16 @@ public class GameUI : MonoBehaviour
     public KeyCode endTurnKey = KeyCode.Space;
     public KeyCode nextSoldierKey = KeyCode.Tab;
     public KeyCode toggleTileColoursKey = KeyCode.G;
+    public KeyCode diveKey = KeyCode.Alpha2;
+    public KeyCode cancelKey = KeyCode.Escape;
 
     void Start()
     {
         if (endTurnButton != null)
             endTurnButton.onClick.AddListener(EndTurn);
+
+        if (diveButton != null)
+            diveButton.onClick.AddListener(ToggleDive);
 
         if (restartButtons != null)
             foreach (Button button in restartButtons)
@@ -61,7 +70,9 @@ public class GameUI : MonoBehaviour
         {
             actionPointsText.text = soldier != null
                 ? soldier.DisplayName + "   HP: " + soldier.Health + " / " + soldier.maxHealth +
-                  "   AP: " + soldier.CurrentActionPoints + " / " + soldier.maxActionPoints
+                  "   AP: " + soldier.CurrentActionPoints + " / " + soldier.maxActionPoints +
+                  "   Bonus AP: " + soldier.BonusActionPoints + " / " + soldier.maxBonusActionPoints +
+                  (soldier.IsAimingDive ? "   [AIMING DIVE]" : "")
                 : "No soldier selected";
         }
 
@@ -88,6 +99,10 @@ public class GameUI : MonoBehaviour
         if (endTurnButton != null)
             endTurnButton.interactable = game.State == GameState.PlayerTurn;
 
+        // the Dive button only works if the selected soldier can dive right now
+        if (diveButton != null)
+            diveButton.interactable = soldier != null && (soldier.CanDive || soldier.IsAimingDive);
+
         // ---- end screens ----
         if (victoryPanel != null && game.State == GameState.Victory && !victoryPanel.activeSelf)
             victoryPanel.SetActive(true);
@@ -97,11 +112,19 @@ public class GameUI : MonoBehaviour
         // ---- keys ----
         if (Input.GetKeyDown(endTurnKey)) EndTurn();
         if (Input.GetKeyDown(nextSoldierKey) && game.State == GameState.PlayerTurn) Soldier.SelectNext();
+        if (Input.GetKeyDown(diveKey)) ToggleDive();
+        if (Input.GetKeyDown(cancelKey) && soldier != null) soldier.CancelDive();
         if (Input.GetKeyDown(toggleTileColoursKey))
         {
             SquareTile3D.ShowTypeColours = !SquareTile3D.ShowTypeColours;
             Gridman.Instance.RefreshTileColours();
         }
+    }
+
+    void ToggleDive()
+    {
+        if (GameManager.Instance.State != GameState.PlayerTurn) return;
+        if (Soldier.Selected != null) Soldier.Selected.ToggleDiveAim();
     }
 
     void EndTurn()

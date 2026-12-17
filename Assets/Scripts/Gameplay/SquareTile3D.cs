@@ -1,6 +1,6 @@
 using UnityEngine;
 
-public enum TileHighlight { None, Reachable, Selected, Attackable }
+public enum TileHighlight { None, Reachable, Selected, Attackable, Dive }
 
 /// The cube you see for each tile. Gridman spawns these and tells each one what type it is.
 public class SquareTile3D : MonoBehaviour
@@ -26,6 +26,7 @@ public class SquareTile3D : MonoBehaviour
     private Color reachableColor = Color.cyan;
     private Color selectedColor = Color.yellow;
     private Color attackableColor = new Color(1f, 0.5f, 0f);     // orange = you can shoot whoever's here
+    private Color diveColor = new Color(0.7f, 0.3f, 1f);         // purple = you can dive here
 
     public void Setup(Vector2Int newGridPos, TileType newType, CoverLevel newCover)
     {
@@ -67,6 +68,8 @@ public class SquareTile3D : MonoBehaviour
             tileRenderer.material.color = selectedColor;
         else if (highlight == TileHighlight.Attackable)
             tileRenderer.material.color = attackableColor;
+        else if (highlight == TileHighlight.Dive)
+            tileRenderer.material.color = diveColor;
         else
             tileRenderer.material.color = baseColor;
     }

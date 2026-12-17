@@ -5,6 +5,7 @@ using UnityEngine.EventSystems;
 
 /// Player unit. Click a soldier to select it, click a tile to move, click an alien to shoot it.
 /// Tab jumps to the next soldier who still has AP.
+/// NEW: Bonus AP and the Dive Roll (press 2, then click a purple tile).
 /// NEW: stats come from the Inspector (nothing overwrites them any more),
 /// and clicks go "through" buildings to the tile or unit you meant.
 public class Soldier : Unit
@@ -17,8 +18,33 @@ public class Soldier : Unit
     [Tooltip("If ticked, shooting uses up all of this soldier's remaining AP (like XCOM).")]
     public bool shootingEndsTurn = true;
 
+    [Header("Bonus AP (for tactical moves like the Dive Roll)")]
+    [Tooltip("Extra AP that can only be spent on tactical moves. Refills every turn.")]
+    [Min(0)] public int maxBonusActionPoints = 2;
+
+    [Header("Dive Roll")]
+    [Tooltip("Can this hero dive roll? (Untick for anyone too big to roll...)")]
+    public bool canDive = true;
+
+    [Tooltip("Bonus AP a dive costs.")]
+    [Min(0)] public int diveCost = 2;
+
+    [Tooltip("How many tiles (in a straight line) the dive can cover.")]
+    [Min(1)] public int diveRange = 2;
+
+    [Tooltip("Extra defence after diving, until this hero's next turn.")]
+    [Range(0, 100)] public int diveDefenceBonus = 20;
+
+    [Tooltip("How long the dive takes (seconds). Match it roughly to the dive roll animation.")]
+    [Min(0.1f)] public float diveDuration = 0.8f;
+
+    public int BonusActionPoints { get; private set; }
+    public bool IsAimingDive { get; private set; }
+
     private bool isMoving = false;
+    private bool isDiving = false;
     public bool IsMoving => isMoving;
+    public override bool IsBusy => IsWalking || isDiving;
 
     // every tile we can reach with the AP we have left, and the breadcrumbs to get there
     private Dictionary<Vector2Int, int> reachableTiles;
@@ -33,6 +59,7 @@ public class Soldier : Unit
     protected override void Start()
     {
         base.Start();   // snaps onto the grid if placed by hand
+        BonusActionPoints = maxBonusActionPoints;
 
         // first soldier to show up is the selected one
         if (Selected == null) Select();
@@ -63,6 +90,16 @@ public class Soldier : Unit
             bool selectedIsBusy = Selected != null && Selected.isMoving;
             if (!selectedIsBusy && clickedSoldier == this)
                 Select();
+            return;
+        }
+
+        // aiming a dive: a purple tile dives there, anything else cancels
+        if (IsAimingDive)
+        {
+            if (clickedTile != null && CanDiveTo(clickedTile.gridPos))
+                StartCoroutine(DiveTo(clickedTile.gridPos));
+            else
+                CancelDive();
             return;
         }
 
@@ -123,11 +160,15 @@ public class Soldier : Unit
     public override void StartTurn()
     {
         base.StartTurn();
+        BonusActionPoints = maxBonusActionPoints;
+        IsAimingDive = false;
         if (Selected == this) RefreshHighlights();
     }
 
     public void Select()
     {
+        // switching soldier cancels whatever the last one was aiming
+        if (Selected != null && Selected != this) Selected.CancelDive();
         Selected = this;
 
         // only show the blue tiles on our turn
@@ -206,6 +247,15 @@ public class Soldier : Unit
     public void RefreshHighlights()
     {
         Gridman.Instance.ClearHighlights();
+
+        // aiming a dive: only show where we can dive to
+        if (IsAimingDive)
+        {
+            foreach (Vector2Int tilePos in GetDiveTiles())
+                Gridman.Instance.SetHighlight(tilePos, TileHighlight.Dive);
+            Gridman.Instance.SetHighlight(GridPos, TileHighlight.Selected);
+            return;
+        }
 
         reachableTiles = Gridman.Instance.GetReachable(GridPos, CurrentActionPoints, out reachableParents);
         foreach (Vector2Int tilePos in reachableTiles.Keys)
@@ -296,6 +346,92 @@ public class Soldier : Unit
             SpendActionPoints(CurrentActionPoints);
 
         RefreshHighlights();
+    }
+
+    // ---- Dive Roll ----
+
+    // can this hero dive right now? (allowed, enough Bonus AP, not busy, our turn)
+    public bool CanDive =>
+        canDive && IsAlive && !isMoving && BonusActionPoints >= diveCost &&
+        GameManager.Instance.State == GameState.PlayerTurn;
+
+    // the 2 key / Dive button: start aiming, or cancel if already aiming
+    public void ToggleDiveAim()
+    {
+        if (IsAimingDive) { CancelDive(); return; }
+
+        if (!canDive) { LastCombatMessage = DisplayName + " can't dive roll!"; return; }
+        if (BonusActionPoints < diveCost) { LastCombatMessage = "Not enough Bonus AP to dive!"; return; }
+        if (!CanDive) return;
+
+        IsAimingDive = true;
+        RefreshHighlights();
+    }
+
+    public void CancelDive()
+    {
+        if (!IsAimingDive) return;
+        IsAimingDive = false;
+        if (Selected == this) RefreshHighlights();
+    }
+
+    // tiles we can dive to: straight lines up to Dive Range, stopping at walls, low walls and people
+    public List<Vector2Int> GetDiveTiles()
+    {
+        List<Vector2Int> result = new List<Vector2Int>();
+        if (!CanDive) return result;
+
+        Vector2Int[] dirs = { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };
+        foreach (Vector2Int dir in dirs)
+        {
+            for (int step = 1; step <= diveRange; step++)
+            {
+                Vector2Int tile = GridPos + dir * step;
+                if (!Gridman.Instance.CanStandOn(tile)) break;   // blocked, low wall, occupied or off the map
+                result.Add(tile);
+            }
+        }
+        return result;
+    }
+
+    public bool CanDiveTo(Vector2Int tile) => GetDiveTiles().Contains(tile);
+
+    IEnumerator DiveTo(Vector2Int destination)
+    {
+        isMoving = true;
+        isDiving = true;
+        IsAimingDive = false;
+
+        BonusActionPoints -= diveCost;
+        ExtraDefence = diveDefenceBonus;
+
+        Gridman.Instance.ClearHighlights();
+        Gridman.Instance.SetHighlight(destination, TileHighlight.Selected);
+
+        Vector3 start = transform.position;
+        Vector3 end = Gridman.Instance.GetStandPosition(destination, HalfHeight);
+        FaceTowards(end);
+        RaiseDived();   // plays the dive roll animation
+
+        // slide along the ground, fast at first then slowing down (like a roll)
+        float t = 0f;
+        while (t < 1f)
+        {
+            t = Mathf.Min(t + Time.deltaTime / diveDuration, 1f);
+            float eased = 1f - (1f - t) * (1f - t);
+            transform.position = Vector3.Lerp(start, end, eased);
+            yield return null;
+        }
+
+        Gridman.Instance.MoveOccupant(this, GridPos, destination);
+        GridPos = destination;
+        FaceCover();
+
+        LastCombatMessage = DisplayName + " dives for cover! (+" + diveDefenceBonus + " defence until next turn)";
+
+        isDiving = false;
+        isMoving = false;
+        if (Selected == this) RefreshHighlights();
     }
 
     protected override void Die()

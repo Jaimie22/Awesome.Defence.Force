@@ -71,6 +71,11 @@ public abstract class Unit : MonoBehaviour
     public event System.Action Vaulted;   // started a vault
     public event System.Action Hurt;      // took damage but is still alive
     public event System.Action Died;      // just died
+    public event System.Action Dodged;    // someone shot at us and missed
+    public event System.Action Dived;     // did a dive roll
+
+    // lets child classes (like Soldier) fire the Dived event
+    protected void RaiseDived() => Dived?.Invoke();
 
     // the last thing that happened in combat. GameUI shows this on screen.
     public static string LastCombatMessage { get; set; } = "";
@@ -82,6 +87,12 @@ public abstract class Unit : MonoBehaviour
     public bool HasSpawned { get; private set; }
     public bool IsWalking { get; private set; }   // true while moving along a path (for animations)
 
+    // true while doing anything that moves the unit (walking, diving...). Used to stop crouching mid-move.
+    public virtual bool IsBusy => IsWalking;
+
+    // NEW: extra defence on top of cover (e.g. from a dive roll). Cleared at the start of this unit's next turn.
+    public int ExtraDefence { get; protected set; }
+
     // a tidy name for messages ("Danger" instead of "Danger(Clone)")
     public string DisplayName => name.Replace("(Clone)", "").Trim();
 
@@ -89,6 +100,7 @@ public abstract class Unit : MonoBehaviour
     public Vector3 EyePosition => Gridman.Instance.GetStandPosition(GridPos, 0f) + Vector3.up * eyeHeight;
 
     private float halfHeight;
+    protected float HalfHeight => halfHeight;   // how far the unit's pivot sits above its feet
 
     protected virtual void Awake() { }
 
@@ -116,6 +128,7 @@ public abstract class Unit : MonoBehaviour
         transform.position = Gridman.Instance.GetStandPosition(tile, halfHeight);
         Gridman.Instance.Register(this);
         GameManager.Instance.RegisterUnit(this);
+        FaceCover();
     }
 
     // works out how tall the unit is so it stands on the tile instead of sinking into it
@@ -131,7 +144,11 @@ public abstract class Unit : MonoBehaviour
     }
 
     // ---- Action points ----
-    public virtual void StartTurn() => RestoreActionPoints();
+    public virtual void StartTurn()
+    {
+        RestoreActionPoints();
+        ExtraDefence = 0;   // dive bonuses etc. wear off
+    }
 
     public bool CanSpendActionPoints(int amount) => amount >= 0 && CurrentActionPoints >= amount;
 
@@ -196,6 +213,9 @@ public abstract class Unit : MonoBehaviour
         if (cover == CoverLevel.Full) chance -= target.fullCoverDefence;
         else if (cover == CoverLevel.Half) chance -= target.halfCoverDefence;
 
+        // any extra defence (e.g. just dived for cover)
+        chance -= target.ExtraDefence;
+
         // easier up close, harder far away
         if (distance <= closeRange)
             chance += closeRangeBonus;
@@ -220,6 +240,7 @@ public abstract class Unit : MonoBehaviour
         else
         {
             LastCombatMessage = DisplayName + " shoots " + target.DisplayName + " (" + chance + "%) - MISSED!";
+            target.Dodged?.Invoke();
             ChipCover(target);
         }
 
@@ -288,6 +309,7 @@ public abstract class Unit : MonoBehaviour
             GridPos = step;
         }
         IsWalking = false;
+        FaceCover();
     }
 
     // jumps in an arc from where we are, over the wall, onto the landing tile
@@ -314,6 +336,62 @@ public abstract class Unit : MonoBehaviour
             transform.position = position;
             yield return null;
         }
+    }
+
+    // NEW: when standing next to cover, turn to face it (the side closest to the enemy),
+    // like ducking behind it. Does nothing out in the open.
+    public void FaceCover()
+    {
+        Gridman grid = Gridman.Instance;
+        if (grid == null || !grid.IsCover(GridPos)) return;
+
+        Vector2Int enemyDirection = DirectionToNearestEnemy();
+        Vector2Int[] dirs = { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };
+
+        Vector2Int bestDir = Vector2Int.zero;
+        int bestScore = int.MinValue;
+        foreach (Vector2Int dir in dirs)
+        {
+            TileType next = grid.GetTile(GridPos + dir);
+            if (next != TileType.LowWall && next != TileType.Blocked) continue;   // no wall on this side
+
+            int score = dir.x * enemyDirection.x + dir.y * enemyDirection.y;   // higher = more towards the enemy
+            if (score > bestScore) { bestScore = score; bestDir = dir; }
+        }
+
+        if (bestDir != Vector2Int.zero)
+            FaceTowards(grid.GridToWorld(GridPos + bestDir));
+    }
+
+    // roughly which way the nearest enemy is, as a grid direction
+    Vector2Int DirectionToNearestEnemy()
+    {
+        Unit nearest = null;
+        int bestDistance = int.MaxValue;
+
+        if (GameManager.Instance != null)
+        {
+            if (team == Team.Player)
+            {
+                foreach (Alien alien in GameManager.Instance.Aliens)
+                {
+                    if (alien == null || !alien.IsAlive) continue;
+                    int distance = Gridman.Distance(GridPos, alien.GridPos);
+                    if (distance < bestDistance) { bestDistance = distance; nearest = alien; }
+                }
+            }
+            else
+            {
+                foreach (Unit soldier in GameManager.Instance.PlayerUnits)
+                {
+                    if (soldier == null || !soldier.IsAlive) continue;
+                    int distance = Gridman.Distance(GridPos, soldier.GridPos);
+                    if (distance < bestDistance) { bestDistance = distance; nearest = soldier; }
+                }
+            }
+        }
+
+        return nearest != null ? nearest.GridPos - GridPos : Vector2Int.zero;
     }
 
     // turns the unit to face where it's going (only around the vertical axis)

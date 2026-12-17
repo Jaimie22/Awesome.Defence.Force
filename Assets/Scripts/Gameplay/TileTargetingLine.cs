@@ -21,6 +21,7 @@ public class TileTargetingLine : MonoBehaviour
     public Color reachableColor = Color.cyan;
     public Color attackColor = new Color(1f, 0.5f, 0f);
     public Color unreachableColor = Color.red;
+    public Color diveColor = new Color(0.7f, 0.3f, 1f);
 
     private LineRenderer lineRenderer;
 
@@ -80,6 +81,26 @@ public class TileTargetingLine : MonoBehaviour
             else if (!soldier.CanSpendActionPoints(soldier.attackActionPointCost)) alienInfo += "Not enough AP";
             else alienInfo += "Hit chance: " + soldier.HitChance(hoveredAlien) + "%";
             HoverInfo = alienInfo;
+            return;
+        }
+
+        // aiming a dive: only tiles matter
+        if (soldier.IsAimingDive)
+        {
+            if (hoveredTile == null) { Hide(); return; }
+
+            bool canDive = soldier.CanDiveTo(hoveredTile.gridPos);
+            DrawLine(soldier, hoveredTile.transform.position, canDive ? diveColor : unreachableColor);
+
+            string diveInfo = canDive
+                ? "DIVE here: " + soldier.diveCost + " Bonus AP, +" + soldier.diveDefenceBonus + " defence"
+                : "Can't dive there (straight lines only, up to " + soldier.diveRange + " tiles)";
+            switch (Gridman.Instance.GetCover(hoveredTile.gridPos))
+            {
+                case CoverLevel.Full: diveInfo += "\nFULL COVER"; break;
+                case CoverLevel.Half: diveInfo += "\nHalf cover"; break;
+            }
+            HoverInfo = diveInfo;
             return;
         }
 
