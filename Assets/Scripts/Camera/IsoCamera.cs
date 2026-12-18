@@ -8,6 +8,7 @@ using UnityEngine;
 //  - Q / E                   : rotate in steps
 //  - Hold right mouse + drag : orbit
 //  - F                       : jump back to the selected soldier
+//  - The radar map can also move it (FocusOn)
 // Movement follows the way the camera is facing, so W is always "up the screen".
 // ============================================================================
 public class IsoCamera : MonoBehaviour
@@ -138,6 +139,12 @@ public class IsoCamera : MonoBehaviour
         }
 
         Apply();
+    }
+
+    // NEW: glide the camera to look at a spot (used by the radar map)
+    public void FocusOn(Vector3 worldPoint)
+    {
+        targetPosition = keepInsideGrid ? ClampToGrid(worldPoint) : worldPoint;
     }
 
     // keeps a point inside the grid (plus a little padding)
