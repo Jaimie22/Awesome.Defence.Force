@@ -27,6 +27,10 @@ public class UnitBody : MonoBehaviour
     [Tooltip("How tall the model should be in metres. 0 = keep its imported size. About 1.8 for heroes.")]
     [Min(0f)] public float targetHeight = 1.8f;
 
+    [Header("Feet")]
+    [Tooltip("Fine-tune: moves the model up (+) or down (-) after fitting, in metres. Use small steps like -0.02.")]
+    public float feetOffset = 0f;
+
     [Header("Facing")]
     [Tooltip("Turns the model around its vertical axis. Use 180 if it walks backwards.")]
     public float modelYRotation = 0f;
@@ -95,6 +99,7 @@ public class UnitBody : MonoBehaviour
                                      bounds.min.y - transform.position.y,
                                      bounds.center.z - transform.position.z);
         model.position -= offset;
+        model.position += Vector3.up * feetOffset;   // your manual nudge
         TryGetModelBounds(out bounds);
 
         float height = bounds.size.y;
@@ -128,6 +133,28 @@ public class UnitBody : MonoBehaviour
         Debug.Log("UnitBody: fitted '" + name + "' (height " + height.ToString("F2") + " m).", this);
     }
 
+    // bakes the character's current pose into a mesh and measures exactly where its vertices are
+    static bool TryMeasureSkinnedMesh(SkinnedMeshRenderer skinned, out Bounds bounds)
+    {
+        bounds = new Bounds();
+        if (skinned.sharedMesh == null) return false;
+
+        Mesh baked = new Mesh();
+        skinned.BakeMesh(baked);
+        Vector3[] vertices = baked.vertices;
+        bool found = false;
+
+        foreach (Vector3 vertex in vertices)
+        {
+            Vector3 world = skinned.transform.TransformPoint(vertex);
+            if (!found) { bounds = new Bounds(world, Vector3.zero); found = true; }
+            else bounds.Encapsulate(world);
+        }
+
+        if (Application.isPlaying) Destroy(baked); else DestroyImmediate(baked);
+        return found;
+    }
+
     // the first child that has something visible on it
     Transform FindModel()
     {
@@ -144,10 +171,22 @@ public class UnitBody : MonoBehaviour
 
         foreach (Renderer meshRenderer in model.GetComponentsInChildren<Renderer>())
         {
-            if (!(meshRenderer is MeshRenderer) && !(meshRenderer is SkinnedMeshRenderer)) continue;
+            Bounds piece;
 
-            if (!found) { bounds = meshRenderer.bounds; found = true; }
-            else bounds.Encapsulate(meshRenderer.bounds);
+            if (meshRenderer is SkinnedMeshRenderer skinned)
+            {
+                // a rigged character's own box is often too big (it allows room for animation),
+                // which makes the model float. So measure the actual mesh, vertex by vertex.
+                if (!TryMeasureSkinnedMesh(skinned, out piece)) piece = skinned.bounds;
+            }
+            else if (meshRenderer is MeshRenderer)
+            {
+                piece = meshRenderer.bounds;
+            }
+            else continue;
+
+            if (!found) { bounds = piece; found = true; }
+            else bounds.Encapsulate(piece);
         }
 
         if (!found) Debug.LogWarning("UnitBody on '" + name + "': the model has no visible mesh.", this);

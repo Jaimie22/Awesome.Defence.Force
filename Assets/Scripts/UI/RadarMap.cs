@@ -14,6 +14,8 @@ using UnityEngine.EventSystems;
 //  - Click the small map (or press M) to enlarge it.
 //  - On the big map, click anywhere to move the camera there.
 //  - Press M (or Escape, or click the Close button) to shrink it again.
+//  - "Grow By Scaling" (on by default) zooms the whole panel up, so the
+//    medal, text, map and blips all grow together in proportion.
 //
 // SETUP: put this on the radar's panel. Inside it, a Raw Image for the map.
 // Make an empty "BigMapSlot" next to the panel (same parent) and size/place
@@ -69,6 +71,8 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
     public bool clickToMoveCamera = true;
     [Tooltip("Turn the map with the camera, so 'up' on the map is always 'up' on screen.")]
     public bool rotateWithCamera = false;
+    [Tooltip("Ticked = the whole panel zooms up (medal, text and blips grow with it). Unticked = the panel is resized to the Big Map Slot and only the map stretches.")]
+    public bool growByScaling = true;
     [Min(0.01f)] public float resizeTime = 0.2f;
     public float sweepSpeed = 120f;
     [Tooltip("How often the map redraws the level (seconds), e.g. after a crate is blown up.")]
@@ -84,6 +88,7 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
 
     // the small layout, remembered so we can go back to it
     Vector2 smallAnchorMin, smallAnchorMax, smallPivot, smallPosition, smallSize;
+    Vector3 smallScale;
     Coroutine resizing;
 
     void Awake()
@@ -96,6 +101,7 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
         smallPivot = panel.pivot;
         smallPosition = panel.anchoredPosition;
         smallSize = panel.sizeDelta;
+        smallScale = panel.localScale;
 
         if (closeButton != null) closeButton.onClick.AddListener(() => SetBig(false));
         ShowBigExtras(false);
@@ -187,7 +193,8 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
             blips.Remove(unit);
         }
 
-        float size = IsBig ? bigBlipSize : blipSize;
+        // when the panel zooms up, the blips grow with it, so keep them at the small size
+        float size = IsBig && !growByScaling ? bigBlipSize : blipSize;
         float pulse = 1f + 0.25f * Mathf.Sin(Time.time * 6f);
 
         foreach (Unit unit in alive)
@@ -217,7 +224,7 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
             cameraMarker.sprite = null;   // a square
         }
 
-        float size = (IsBig ? bigBlipSize : blipSize) * 1.6f;
+        float size = (IsBig && !growByScaling ? bigBlipSize : blipSize) * 1.6f;
         cameraMarker.color = cameraColour;
         cameraMarker.rectTransform.sizeDelta = new Vector2(size, size);
         cameraMarker.rectTransform.SetAsFirstSibling();   // behind the blips
@@ -291,15 +298,33 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
         ShowBigExtras(big);
 
         if (resizing != null) StopCoroutine(resizing);
-        resizing = StartCoroutine(big
-            ? ResizeTo(bigMapSlot.anchorMin, bigMapSlot.anchorMax, bigMapSlot.pivot, bigMapSlot.anchoredPosition, bigMapSlot.sizeDelta)
-            : ResizeTo(smallAnchorMin, smallAnchorMax, smallPivot, smallPosition, smallSize));
+
+        if (!big)
+        {
+            resizing = StartCoroutine(ResizeTo(smallAnchorMin, smallAnchorMax, smallPivot, smallPosition, smallSize, smallScale));
+        }
+        else if (growByScaling)
+        {
+            // keep the panel's own size, move it to the slot, and zoom it up to fill the slot
+            Vector2 slotSize = SizeOf(bigMapSlot);
+            Vector2 panelSize = SizeOf(panel);
+            float zoom = Mathf.Min(slotSize.x / Mathf.Max(panelSize.x, 1f),
+                                   slotSize.y / Mathf.Max(panelSize.y, 1f));
+            resizing = StartCoroutine(ResizeTo(bigMapSlot.anchorMin, bigMapSlot.anchorMax, bigMapSlot.pivot,
+                                               bigMapSlot.anchoredPosition, smallSize, smallScale * zoom));
+        }
+        else
+        {
+            resizing = StartCoroutine(ResizeTo(bigMapSlot.anchorMin, bigMapSlot.anchorMax, bigMapSlot.pivot,
+                                               bigMapSlot.anchoredPosition, bigMapSlot.sizeDelta, smallScale));
+        }
     }
 
-    IEnumerator ResizeTo(Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 position, Vector2 size)
+    IEnumerator ResizeTo(Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 position, Vector2 size, Vector3 scale)
     {
         Vector2 startMin = panel.anchorMin, startMax = panel.anchorMax, startPivot = panel.pivot;
         Vector2 startPosition = panel.anchoredPosition, startSize = panel.sizeDelta;
+        Vector3 startScale = panel.localScale;
 
         float t = 0f;
         while (t < 1f)
@@ -311,9 +336,18 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
             panel.pivot = Vector2.Lerp(startPivot, pivot, eased);
             panel.anchoredPosition = Vector2.Lerp(startPosition, position, eased);
             panel.sizeDelta = Vector2.Lerp(startSize, size, eased);
+            panel.localScale = Vector3.Lerp(startScale, scale, eased);
             yield return null;
         }
         resizing = null;
+    }
+
+    // how big a UI element is on screen (works even while it's hidden)
+    static Vector2 SizeOf(RectTransform rt)
+    {
+        Vector2 size = new Vector2(rt.rect.width, rt.rect.height);
+        if (size.x < 1f || size.y < 1f) size = rt.sizeDelta;
+        return size;
     }
 
     void ShowBigExtras(bool show)
@@ -322,4 +356,4 @@ public class RadarMap : MonoBehaviour, IPointerClickHandler
         foreach (GameObject extra in showWhenBig)
             if (extra != null) extra.SetActive(show);
     }
-}
+} 
